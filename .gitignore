@@ -1,0 +1,13 @@
+# Сборка и окружения
+pc/.venv/
+pc/build/
+pc/dist/
+pc/__pycache__/
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+# Пути этого компьютера
+android/local.properties
+# Готовые сборки
+*.apk

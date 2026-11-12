@@ -1,0 +1,5 @@
+numpy
+opencv-python-headless
+pyvirtualcam
+PySide6-Essentials
+pyinstaller
