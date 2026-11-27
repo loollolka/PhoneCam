@@ -285,6 +285,56 @@ class Core:
         sock.close()
 
 
+# --- драйвер камеры OBS ---------------------------------------------------------
+VCAM_CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
+
+
+def _reg_default(path: str) -> str:
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            return str(winreg.QueryValueEx(key, "")[0])
+    except OSError:
+        return ""
+
+
+def vcam_status() -> tuple[str, dict[str, Path]]:
+    """Проверяет, что Windows найдёт драйвер камеры OBS.
+
+    Возвращает состояние ("ok", "broken" — запись в реестре указывает на
+    несуществующий файл, обычно после обновления OBS; "missing" — OBS не найден)
+    и найденные файлы драйвера для повторной регистрации.
+    """
+    registered = {
+        "64": _reg_default(rf"SOFTWARE\Classes\CLSID\{VCAM_CLSID}\InprocServer32"),
+        "32": _reg_default(rf"SOFTWARE\Classes\WOW6432Node\CLSID\{VCAM_CLSID}\InprocServer32"),
+    }
+    if registered["64"] and Path(registered["64"]).is_file() and \
+            (not registered["32"] or Path(registered["32"]).is_file()):
+        return "ok", {}
+    found: dict[str, Path] = {}
+    obs_dir = _reg_default(r"SOFTWARE\OBS Studio")
+    if obs_dir and Path(obs_dir).is_dir():
+        for bits in ("64", "32"):
+            for dll in Path(obs_dir).rglob(f"obs-virtualcam-module{bits}.dll"):
+                found[bits] = dll
+                break
+    return ("broken" if "64" in found else "missing"), found
+
+
+def vcam_repair(found: dict[str, Path]) -> bool:
+    """Регистрирует драйвер заново; Windows спросит разрешение администратора."""
+    import ctypes
+    windir = os.environ.get("SystemRoot", r"C:\Windows")
+    parts = [f'"{windir}\\System32\\regsvr32.exe" /s "{found["64"]}"']
+    if "32" in found:
+        parts.append(f'"{windir}\\SysWOW64\\regsvr32.exe" /s "{found["32"]}"')
+    # cmd снимает внешнюю пару кавычек, поэтому вся команда заключена в ещё одни
+    params = '/c "' + " & ".join(parts) + '"'
+    result = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", params, None, 0)
+    return result > 32
+
+
 # --- автозапуск ---------------------------------------------------------------
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -681,9 +731,19 @@ class Window(QtWidgets.QWidget):
         self.note_text = QtWidgets.QLabel("В Discord, Zoom и браузере выберите камеру", objectName="noteText")
         self.note_text.setWordWrap(True)
         self.note_mono = QtWidgets.QLabel("OBS Virtual Camera", objectName="noteMono")
+        self.repair_btn = QtWidgets.QPushButton("Исправить", objectName="tool")
+        self.repair_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.repair_btn.clicked.connect(self.repair_vcam)
+        self.repair_btn.hide()
         nl.addWidget(self.note_text)
         nl.addWidget(self.note_mono)
+        nl.addSpacing(4)
+        nl.addWidget(self.repair_btn)
         col.addWidget(note)
+        self.vcam_state, self.vcam_files = vcam_status()
+        self.vcam_timer = QtCore.QTimer(self, interval=3000)
+        self.vcam_timer.timeout.connect(self.check_vcam)
+        self.vcam_timer.start()
         root.addWidget(side)
 
         self.tray = QtWidgets.QSystemTrayIcon(app_icon(), self)
@@ -773,6 +833,15 @@ class Window(QtWidgets.QWidget):
         self.torch_btn.setChecked(bool(phone.get("torch")))
         self.size_seg.set_value(self.settings["size"])
 
+    def check_vcam(self) -> None:
+        self.vcam_state, self.vcam_files = vcam_status()
+
+    def repair_vcam(self) -> None:
+        if self.vcam_files and vcam_repair(self.vcam_files):
+            # Окно Windows с вопросом открыто; проверяем результат чаще, пока ждём ответа
+            self.vcam_timer.setInterval(1000)
+            QtCore.QTimer.singleShot(30000, lambda: self.vcam_timer.setInterval(3000))
+
     def refresh(self) -> None:
         core = self.core
         if core.phone_seq != self.shown_phone:
@@ -791,9 +860,17 @@ class Window(QtWidgets.QWidget):
             self.readout.setText(f"{w}×{h}   {core.fps:4.1f} к/с   {core.mbit:4.1f} Мбит/с".replace(".", ","))
         else:
             self.readout.setText("")
+        self.repair_btn.setVisible(self.vcam_state == "broken" and not core.cam_error)
         if core.cam_error:
             self.note_text.setText("Виртуальная камера занята. Закройте OBS или выключите в нём виртуальную камеру")
             self.note_mono.setText("Повтор каждые 2 с")
+        elif self.vcam_state == "broken":
+            self.note_text.setText("После обновления OBS драйвер камеры остался по старому адресу, "
+                                   "и другие программы её не видят")
+            self.note_mono.setText("OBS Virtual Camera")
+        elif self.vcam_state == "missing":
+            self.note_text.setText("Драйвер камеры OBS не найден. Установите или переустановите OBS Studio")
+            self.note_mono.setText("obsproject.com")
         else:
             self.note_text.setText("В Discord, Zoom и браузере выберите камеру")
             self.note_mono.setText("OBS Virtual Camera")
