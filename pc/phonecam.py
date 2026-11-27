@@ -21,7 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pyvirtualcam
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
 
 APP = "PhoneCam"
 TCP_PORT = 47801
@@ -910,10 +910,33 @@ class Window(QtWidgets.QWidget):
         QtWidgets.QApplication.quit()
 
 
+INSTANCE_KEY = f"{APP}-{os.environ.get('USERNAME', 'user')}"
+
+
+def wake_running_copy(show: bool) -> bool:
+    """Если PhoneCam уже запущен, просит его показать окно. True — копия нашлась."""
+    sock = QtNetwork.QLocalSocket()
+    sock.connectToServer(INSTANCE_KEY)
+    if not sock.waitForConnected(500):
+        return False
+    if show:
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+    sock.disconnectFromServer()
+    return True
+
+
 def main() -> None:
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName(APP)
     app.setQuitOnLastWindowClosed(False)
+    # Вторая копия не сможет занять ни сеть, ни камеру: вместо неё открываем первую
+    if wake_running_copy(show="--tray" not in sys.argv):
+        return
+    QtNetwork.QLocalServer.removeServer(INSTANCE_KEY)
+    server = QtNetwork.QLocalServer()
+    server.listen(INSTANCE_KEY)
     try:
         app.styleHints().setColorScheme(QtCore.Qt.ColorScheme.Dark)
     except AttributeError:
@@ -924,6 +947,15 @@ def main() -> None:
     core = Core(settings)
     core.start()
     win = Window(core, settings)
+
+    def on_wake() -> None:
+        conn = server.nextPendingConnection()
+        if conn is None:
+            return
+        conn.readyRead.connect(win.show_window)
+        conn.disconnected.connect(conn.deleteLater)
+
+    server.newConnection.connect(on_wake)
     if "--tray" not in sys.argv:
         win.show()
     sys.exit(app.exec())
