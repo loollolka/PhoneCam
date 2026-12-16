@@ -17,6 +17,24 @@
 - Android 8.0 или новее
 - Телефон и компьютер в одной сети Wi-Fi
 
+## Установка
+
+Всё скачивается со страницы **Releases** справа.
+
+**На компьютере:**
+1. Установите [OBS Studio](https://obsproject.com/) (обычная установка, запускать OBS потом не нужно).
+2. Скачайте `PhoneCam-Windows.zip`, распакуйте в постоянную папку (например, `C:\Программы\PhoneCam`)
+   и запустите `PhoneCam\PhoneCam.exe`.
+3. Если Windows покажет «Windows защитила ваш компьютер»: «Подробнее» → «Выполнить в любом случае».
+   Если брандмауэр спросит про доступ к сети — разрешите для частных сетей, иначе телефон не найдёт компьютер.
+
+**На телефоне:**
+1. Скачайте `PhoneCam-1.0.apk` прямо на телефон (или перекиньте с компьютера) и откройте его.
+2. Телефон спросит разрешение на установку из этого источника — разрешите и нажмите «Установить».
+3. Откройте PhoneCam, дайте доступ к камере. Компьютер найдётся сам.
+
+В Discord, Zoom или браузере выберите камеру «OBS Virtual Camera».
+
 ## Сборка
 
 **ПК** (Python 3.12+):
@@ -30,12 +48,14 @@ python -m venv .venv
 
 Собрать exe: `.venv\Scripts\pyinstaller --noconfirm --windowed --name PhoneCam --icon icon.ico phonecam.py`
 
-**Android** (JDK 17, Android SDK 35, Gradle 8.9+):
+**Android** (JDK 17 и Android SDK 35; проще всего поставить Android Studio, в ней всё это есть):
 
 ```bash
 cd android
-gradle assembleDebug
+gradlew.bat assembleDebug
 ```
+
+Gradle ставить не нужно: `gradlew.bat` скачает нужную версию сам. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 Путь к SDK укажите в `android/local.properties` (`sdk.dir=...`) или в переменной `ANDROID_HOME`.
 
