@@ -10,7 +10,7 @@
         android:fitsSystemWindows="true"
         android:orientation="vertical">
 
-        <!-- Строка состояния: сигнальная лампа, статус, показания -->
+        <!-- Top line: lamp, status, numbers -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="56dp"
@@ -46,14 +46,13 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Видоискатель -->
+        <!-- Picture -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
-            android:layout_weight="1"
-            android:minHeight="200dp">
+            android:layout_weight="1">
 
             <app.phonecam.AspectFrame
                 android:id="@+id/previewBox"
@@ -68,13 +67,19 @@
                     android:layout_height="match_parent" />
 
                 <TextView
-                    android:id="@+id/emptyHint"
+                    android:id="@+id/hint"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
+                    android:layout_margin="12dp"
+                    android:background="@drawable/hint_bg"
                     android:gravity="center"
-                    android:textColor="@color/second"
-                    android:textSize="15sp"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
                     android:visibility="gone" />
 
                 <app.phonecam.MarksView
@@ -84,213 +89,247 @@
             </app.phonecam.AspectFrame>
         </FrameLayout>
 
-        <!-- Настройки -->
-        <LinearLayout
+        <!-- Settings: scroll when the screen is small -->
+        <app.phonecam.SettingsScroll
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="20dp"
-            android:paddingTop="16dp"
-            android:paddingEnd="20dp"
-            android:paddingBottom="16dp">
-
-            <!-- Зум, фокус, фонарик -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginBottom="20dp"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/seg_bg"
-                    android:orientation="horizontal"
-                    android:padding="2dp">
-                    <ImageView
-                        android:id="@+id/zoomOut"
-                        android:layout_width="40dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/zoom_press"
-                        android:contentDescription="Отдалить"
-                        android:scaleType="center"
-                        android:src="@drawable/ic_minus"
-                        android:tint="@color/text" />
-                    <TextView
-                        android:id="@+id/zoomValue"
-                        android:layout_width="52dp"
-                        android:layout_height="match_parent"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:textColor="@color/text"
-                        android:textSize="13sp" />
-                    <ImageView
-                        android:id="@+id/zoomIn"
-                        android:layout_width="40dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/zoom_press"
-                        android:contentDescription="Приблизить"
-                        android:scaleType="center"
-                        android:src="@drawable/ic_plus"
-                        android:tint="@color/text" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/focusButton"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/btn_tool"
-                    android:gravity="center"
-                    android:orientation="horizontal">
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_focus"
-                        android:tint="@color/second" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="Фокус"
-                        android:textColor="@color/text"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/torchButton"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/btn_tool"
-                    android:gravity="center"
-                    android:orientation="horizontal">
-                    <ImageView
-                        android:id="@+id/torchIcon"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:duplicateParentState="true"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_torch"
-                        android:tint="@color/tool_icon" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:duplicateParentState="true"
-                        android:text="Фонарик"
-                        android:textColor="@color/tool_text"
-                        android:textSize="13sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <TextView style="@style/Label" android:text="Камера" />
-            <LinearLayout android:id="@+id/cameraSeg" style="@style/Segmented" />
-
+            android:layout_marginTop="16dp"
+            android:fadingEdgeLength="24dp"
+            android:overScrollMode="ifContentScrolls"
+            android:requiresFadingEdge="vertical"
+            android:scrollbarStyle="outsideOverlay">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:orientation="vertical"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp">
+
+                <!-- Zoom, focus, light -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginBottom="20dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/seg_bg"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+                        <ImageView
+                            android:id="@+id/zoomOut"
+                            android:layout_width="40dp"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/zoom_press"
+                            android:contentDescription="@string/zoom_out"
+                            android:scaleType="center"
+                            android:src="@drawable/ic_minus"
+                            android:tint="@color/text" />
+                        <TextView
+                            android:id="@+id/zoomValue"
+                            android:layout_width="52dp"
+                            android:layout_height="match_parent"
+                            android:fontFamily="monospace"
+                            android:gravity="center"
+                            android:textColor="@color/text"
+                            android:textSize="13sp" />
+                        <ImageView
+                            android:id="@+id/zoomIn"
+                            android:layout_width="40dp"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/zoom_press"
+                            android:contentDescription="@string/zoom_in"
+                            android:scaleType="center"
+                            android:src="@drawable/ic_plus"
+                            android:tint="@color/text" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/focusButton"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/btn_tool"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+                        <ImageView
+                            android:layout_width="@dimen/tool_icon"
+                            android:layout_height="18dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_focus"
+                            android:tint="@color/second" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/tool_gap"
+                            android:maxLines="1"
+                            android:text="@string/focus"
+                            android:textColor="@color/text"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/torchButton"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/btn_tool"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+                        <ImageView
+                            android:id="@+id/torchIcon"
+                            android:layout_width="@dimen/tool_icon"
+                            android:layout_height="18dp"
+                            android:duplicateParentState="true"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_torch"
+                            android:tint="@color/tool_icon" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/tool_gap"
+                            android:duplicateParentState="true"
+                            android:maxLines="1"
+                            android:text="@string/torch"
+                            android:textColor="@color/tool_text"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <TextView style="@style/Label" android:text="@string/camera" />
+                <LinearLayout android:id="@+id/cameraSeg" style="@style/Segmented" />
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="12dp"
-                    android:layout_weight="2"
-                    android:orientation="vertical">
-                    <TextView style="@style/Label" android:text="Разрешение" />
-                    <LinearLayout android:id="@+id/resolutionSeg" style="@style/Segmented" />
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="12dp"
+                        android:layout_weight="2"
+                        android:orientation="vertical">
+                        <TextView style="@style/Label" android:text="@string/resolution" />
+                        <LinearLayout android:id="@+id/resolutionSeg" style="@style/Segmented" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="3"
+                        android:orientation="vertical">
+                        <TextView style="@style/Label" android:text="@string/quality" />
+                        <LinearLayout android:id="@+id/qualitySeg" style="@style/Segmented" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="3"
-                    android:orientation="vertical">
-                    <TextView style="@style/Label" android:text="Качество" />
-                    <LinearLayout android:id="@+id/qualitySeg" style="@style/Segmented" />
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/auto_dim"
+                        android:textColor="@color/text"
+                        android:textSize="15sp" />
+                    <app.phonecam.ToggleView
+                        android:id="@+id/autoDim"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/computerRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/computer"
+                        android:textColor="@color/text"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/computerValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/second"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/language"
+                        android:textColor="@color/text"
+                        android:textSize="15sp" />
+                    <LinearLayout
+                        android:id="@+id/langSeg"
+                        android:layout_width="176dp"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/seg_bg"
+                        android:orientation="horizontal"
+                        android:padding="2dp" />
                 </LinearLayout>
             </LinearLayout>
+        </app.phonecam.SettingsScroll>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Гасить экран через 15 с"
-                    android:textColor="@color/text"
-                    android:textSize="15sp" />
-                <app.phonecam.ToggleView
-                    android:id="@+id/autoDim"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/computerRow"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Компьютер"
-                    android:textColor="@color/text"
-                    android:textSize="15sp" />
-                <TextView
-                    android:id="@+id/computerValue"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:textColor="@color/second"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal">
-                <TextView
-                    android:id="@+id/dimButton"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/btn_primary"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:text="Погасить экран"
-                    android:textColor="@color/page"
-                    android:textSize="15sp" />
-                <TextView
-                    android:id="@+id/stopButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/btn_secondary"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:minWidth="128dp"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:text="Остановить"
-                    android:textColor="@color/text"
-                    android:textSize="15sp" />
-            </LinearLayout>
+        <!-- Main buttons: always in sight -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="16dp"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/dimButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_primary"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="@string/dim"
+                android:textColor="@color/page"
+                android:textSize="15sp" />
+            <TextView
+                android:id="@+id/stopButton"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="@drawable/btn_secondary"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:minWidth="128dp"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
+                android:text="@string/stop"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Чёрный слой для OLED: двойное касание возвращает экран -->
+    <!-- Black layer for OLED: two taps bring the screen back -->
     <FrameLayout
         android:id="@+id/dimOverlay"
         android:layout_width="match_parent"
@@ -303,7 +342,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="Коснитесь дважды, чтобы включить экран"
+            android:text="@string/dim_hint"
             android:textColor="@color/muted"
             android:textSize="14sp" />
     </FrameLayout>

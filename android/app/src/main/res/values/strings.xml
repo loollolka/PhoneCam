@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_no_access">No access to the camera</string>
+    <string name="status_searching">Looking for the computer</string>
+    <string name="status_connecting">Connecting · %1$s</string>
+    <string name="status_connected">Connected · %1$s</string>
+    <string name="status_live">Live · %1$s</string>
+    <string name="readout">%1$d×%2$d  %3$d fps</string>
+    <string name="zoom_value">%1$.1f×</string>
+
+    <string name="hint_stopped">The camera is off</string>
+    <string name="hint_no_access">Allow access to the camera</string>
+    <string name="hint_searching">Open PhoneCam on the computer. The phone and the computer must be in the same network</string>
+    <string name="hint_busy">Another app is using the camera. PhoneCam will continue when it is free</string>
+    <string name="hint_disabled">The phone has switched the camera off. Look in its privacy settings</string>
+    <string name="hint_missing">No camera was found on this phone</string>
+    <string name="hint_failed">The camera does not respond. Trying again</string>
+    <string name="camera_blocked">The phone does not let apps open this camera</string>
+
+    <string name="zoom_out">Zoom out</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="focus">Focus</string>
+    <string name="torch">Light</string>
+    <string name="camera">Camera</string>
+    <string name="camera_main">Main</string>
+    <string name="camera_wide">Wide</string>
+    <string name="camera_tele">Tele</string>
+    <string name="camera_back">Back</string>
+    <string name="camera_front">Front</string>
+    <string name="resolution">Resolution</string>
+    <string name="quality">Quality</string>
+    <string name="quality_low">Low</string>
+    <string name="quality_normal">Normal</string>
+    <string name="quality_high">High</string>
+    <string name="auto_dim">Screen off after 15 s</string>
+    <string name="computer">Computer</string>
+    <string name="computer_auto">Automatic</string>
+    <string name="language">Language</string>
+    <string name="dim">Screen off</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="dim_hint">Tap twice to turn the screen on</string>
+
+    <string name="address_title">Address of the computer</string>
+    <string name="address_text">Leave it empty, and the phone looks for the computer by itself. PhoneCam on the computer shows its address</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="channel">Camera is on</string>
+    <string name="notification">The phone works as a webcam</string>
+</resources>

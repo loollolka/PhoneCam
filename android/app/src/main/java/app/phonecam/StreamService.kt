@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -51,11 +52,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Держит камеру и соединение с компьютером. Работает как foreground-сервис,
- * поэтому передача продолжается при погашенном и заблокированном экране.
+ * Keeps the camera and the connection to the computer. It is a foreground service,
+ * so the stream goes on while the screen is off or locked.
  *
- * Камера открывается напрямую через Camera2: так доступны и те модули
- * (широкоугольный, телевик), которые телефон не показывает в общем списке.
+ * The camera is opened directly through Camera2: this also reaches the modules
+ * (wide, tele) that the phone leaves out of its public list.
  */
 class StreamService : Service() {
 
@@ -66,7 +67,7 @@ class StreamService : Service() {
     private val encThread = HandlerThread("phonecam-encode").apply { start() }
     private val encHandler = Handler(encThread.looper)
 
-    // Состояние камеры: трогаем только из camHandler
+    // State of the camera: touched only from camHandler
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
@@ -75,7 +76,11 @@ class StreamService : Service() {
     private var openId = ""
     private var mainId = ""
     private val blocked = HashSet<String>()
-    private var gotFrame = false
+
+    /** Grows with every opening and closing: tells the answers of an earlier attempt from the current ones. */
+    @Volatile private var attempt = 0
+    private var sessionNumber = 0
+    @Volatile private var gotFrame = false
     private var zoom = 1f
     private var zoomRange = Range(1f, 1f)
     private var torch = false
@@ -104,6 +109,8 @@ class StreamService : Service() {
     private var frames = 0
     private var statsTime = 0L
 
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Lang.wrap(base))
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -112,10 +119,17 @@ class StreamService : Service() {
         prefs = Prefs(this)
         quality = prefs.quality
         manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        startInForeground()
+        try {
+            startInForeground()
+        } catch (e: Exception) {
+            // The system refuses when the app has already left the screen or lost the permission
+            stopSelf()
+            return
+        }
         acquireLocks()
 
         running = true
+        StreamState.problem = Problem.NONE
         StreamState.status = Status.SEARCHING
         StreamState.changed()
         thread(name = "phonecam-net") { networkLoop() }
@@ -142,26 +156,42 @@ class StreamService : Service() {
         instance = null
         orientation?.disable()
         closeConnection()
-        camHandler.post {
-            closeCamera()
+        camHandler.post { closeCamera() }
+        // A camera that is still being opened reports back a little later and has to be closed then
+        camHandler.postDelayed({
             camThread.quitSafely()
             encThread.quitSafely()
-        }
+        }, 5000)
         wifiLock?.let { if (it.isHeld) it.release() }
         wakeLock?.let { if (it.isHeld) it.release() }
         StreamState.status = Status.STOPPED
+        StreamState.problem = Problem.NONE
         StreamState.fps = 0
         StreamState.torch = false
         StreamState.changed()
         super.onDestroy()
     }
 
-    // --- уведомление и блокировки ------------------------------------------
+    // --- notification and locks --------------------------------------------
 
     private fun startInForeground() {
-        val notifications = getSystemService(NotificationManager::class.java)
-        notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Передача камеры", NotificationManager.IMPORTANCE_LOW)
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        } else {
+            startForeground(1, notification())
+        }
+    }
+
+    /** Shows the notification again after the language was switched in the app. */
+    fun languageChanged() {
+        getSystemService(NotificationManager::class.java).notify(1, notification())
+    }
+
+    private fun notification(): Notification {
+        val texts = Lang.wrap(this)
+        // For a channel that exists already this only changes its name
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, texts.getString(R.string.channel), NotificationManager.IMPORTANCE_LOW)
         )
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -170,32 +200,27 @@ class StreamService : Service() {
             this, 1, Intent(this, StreamService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = Notification.Builder(this, CHANNEL)
+        return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("PhoneCam")
-            .setContentText("Камера передаётся на компьютер")
+            .setContentText(texts.getString(R.string.notification))
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+            .addAction(Notification.Action.Builder(null, texts.getString(R.string.stop), stop).build())
             .build()
-        if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
-        } else {
-            startForeground(1, notification)
-        }
     }
 
     private fun acquireLocks() {
-        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         @Suppress("DEPRECATION")
         val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
         else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        wifiLock = wifi.createWifiLock(mode, "phonecam:wifi").apply { acquire() }
+        wifiLock = wifi?.createWifiLock(mode, "phonecam:wifi")?.apply { acquire() }
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonecam:cpu").apply { acquire() }
     }
 
-    // --- список камер -------------------------------------------------------
+    // --- list of cameras ----------------------------------------------------
 
     private fun characteristics(id: String): CameraCharacteristics? = try {
         manager.getCameraCharacteristics(id)
@@ -203,7 +228,7 @@ class StreamService : Service() {
         null
     }
 
-    /** Эквивалентное фокусное расстояние: по нему отличаем ширик от телевика. */
+    /** Focal length as on a 35 mm film: tells a wide lens from a tele lens. */
     private fun focal35(c: CameraCharacteristics): Float {
         val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return 0f
         val sensor = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 0f
@@ -214,7 +239,7 @@ class StreamService : Service() {
         c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
             ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
 
-    /** Собирает список камер, включая скрытые: телефон отдаёт их по номеру, но не перечисляет. */
+    /** Collects the cameras with the hidden ones: the phone opens them by number but does not list them. */
     private fun listCameras() {
         val public = try {
             manager.cameraIdList.toList()
@@ -232,35 +257,40 @@ class StreamService : Service() {
             val c = characteristics(id) ?: continue
             val facing = c.get(CameraCharacteristics.LENS_FACING) ?: continue
             if (facing == CameraMetadata.LENS_FACING_EXTERNAL) continue
-            // Скрытую «общую» камеру пропускаем: её модули и так есть в списке по отдельности
+            // A hidden camera made of several modules is skipped: the modules are in the list anyway
             if (id !in public && isLogical(c)) continue
             found.add(Found(id, facing == CameraMetadata.LENS_FACING_FRONT, focal35(c), id in public))
         }
         val backs = found.filter { !it.front }.sortedBy { it.focal }
         val fronts = found.filter { it.front }
-        val main = backs.firstOrNull { it.listed } ?: backs.firstOrNull()
+        // By the rules of Android the first camera on the back is the main one; others may be wider
+        val main = found.firstOrNull { !it.front && it.listed } ?: backs.firstOrNull()
         mainId = main?.id ?: fronts.firstOrNull()?.id ?: ""
 
-        val list = ArrayList<CameraOption>()
-        var extra = 1
-        for (b in backs) {
-            val label = when {
-                b === main -> "Основная"
-                main != null && b.focal > 0f && b.focal < main.focal * 0.8f -> "Широкая"
-                main != null && b.focal > main.focal * 1.2f -> "Теле"
-                else -> "Задняя ${++extra}"
-            }
-            list.add(CameraOption(b.id, label))
+        // The main camera is the first one of the back, so the other plain ones count from two
+        val counts = hashMapOf(CameraKind.BACK to 1)
+        fun option(id: String, kind: CameraKind): CameraOption {
+            val number = (counts[kind] ?: 0) + 1
+            counts[kind] = number
+            return CameraOption(id, kind, number)
         }
-        fronts.forEachIndexed { i, f -> list.add(CameraOption(f.id, if (i == 0) "Фронт" else "Фронт ${i + 1}")) }
-        StreamState.cameras = list
+        StreamState.cameras = backs.map { b ->
+            option(
+                b.id, when {
+                    b === main -> CameraKind.MAIN
+                    main != null && b.focal > 0f && b.focal < main.focal * 0.8f -> CameraKind.WIDE
+                    main != null && b.focal > main.focal * 1.2f -> CameraKind.TELE
+                    else -> CameraKind.BACK
+                }
+            )
+        } + fronts.map { option(it.id, CameraKind.FRONT) }
         StreamState.changed()
         pushState()
     }
 
-    // --- открытие камеры ----------------------------------------------------
+    // --- opening the camera -------------------------------------------------
 
-    /** Пересоздаёт камеру под текущие настройки (камера, разрешение). */
+    /** Opens the camera again with the current settings (camera, resolution). */
     fun reopen() {
         camHandler.post { openCamera() }
     }
@@ -270,17 +300,18 @@ class StreamService : Service() {
         closeCamera()
         if (!running) return
         val options = StreamState.cameras
-        if (options.isEmpty()) return
+        if (options.isEmpty()) return retryLater(Problem.MISSING)
+        val number = attempt
         val id = (options.firstOrNull { it.id == prefs.cameraId } ?: options.firstOrNull { it.id == mainId }
         ?: options.first()).id
-        val c = characteristics(id) ?: return cameraFailed(id)
+        val c = characteristics(id) ?: return cameraFailed(id, 0)
         val size = chooseSize(c, prefs.resolution)
 
         chars = c
         openId = id
         gotFrame = false
         focusArea = null
-        // Фонарик не сбрасываем: при смене камеры он остаётся включённым
+        // The light is not reset: it stays on when the camera is switched
         hasFlash = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         sensorOrientation = c.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         frontFacing = c.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
@@ -297,7 +328,8 @@ class StreamService : Service() {
                 }
                 if (image != null) {
                     try {
-                        onFrame(image)
+                        // A late picture of the previous camera would go out with the wrong rotation
+                        if (number == attempt) onFrame(image)
                     } finally {
                         image.close()
                     }
@@ -307,25 +339,34 @@ class StreamService : Service() {
         try {
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    // Another camera was chosen or the service stopped while this one was opening
+                    if (number != attempt) return camera.close()
                     device = camera
                     createSession()
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    if (device === camera) device = null
+                    if (number == attempt) cameraFailed(id, ERROR_CAMERA_IN_USE)
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (device === camera || device == null) {
-                        device = null
-                        cameraFailed(id)
-                    }
+                    if (number == attempt) cameraFailed(id, error)
                 }
             }, camHandler)
+        } catch (e: CameraAccessException) {
+            cameraFailed(
+                id, when (e.reason) {
+                    CameraAccessException.CAMERA_IN_USE -> CameraDevice.StateCallback.ERROR_CAMERA_IN_USE
+                    CameraAccessException.MAX_CAMERAS_IN_USE -> CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE
+                    CameraAccessException.CAMERA_DISABLED -> CameraDevice.StateCallback.ERROR_CAMERA_DISABLED
+                    else -> 0
+                }
+            )
+            return
         } catch (e: Exception) {
-            cameraFailed(id)
+            cameraFailed(id, 0)
             return
         }
         StreamState.activeCamera = id
@@ -333,40 +374,66 @@ class StreamService : Service() {
         publishControls()
     }
 
-    /** Камера не открылась: скрытую убираем из списка и возвращаемся на основную. */
-    private fun cameraFailed(id: String) {
+    private val retry = Runnable {
+        if (running && device == null) {
+            if (StreamState.cameras.isEmpty()) listCameras()
+            openCamera()
+        }
+    }
+
+    private fun retryLater(problem: Problem) {
+        setProblem(problem)
+        camHandler.removeCallbacks(retry)
+        camHandler.postDelayed(retry, 2000)
+    }
+
+    private fun setProblem(problem: Problem) {
+        if (StreamState.problem == problem) return
+        StreamState.problem = problem
+        if (problem != Problem.NONE) StreamState.fps = 0
+        StreamState.changed()
+    }
+
+    /**
+     * The camera did not open or was taken away; error is a code of CameraDevice.StateCallback or 0.
+     * While another app uses the camera, it is tried again and again. A camera that the phone
+     * does not give to apps at all leaves the list, and the main one is opened instead.
+     */
+    private fun cameraFailed(id: String, error: Int) {
         closeCamera()
         if (!running) return
-        if (gotFrame) {
-            // Камера работала и отвалилась (например, её забрало другое приложение) — пробуем снова
-            camHandler.postDelayed({ if (running && device == null) openCamera() }, 1500)
-            return
-        }
-        if (id != mainId) {
-            blocked.add(id)
-            prefs.cameraId = ""
-            StreamState.message = "Телефон не даёт открыть эту камеру"
-            listCameras()
-            openCamera()
-        } else {
-            camHandler.postDelayed({ if (running && device == null) openCamera() }, 2000)
+        when {
+            error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
+                error == CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE -> retryLater(Problem.BUSY)
+            id != mainId && !gotFrame -> {
+                blocked.add(id)
+                prefs.cameraId = ""
+                StreamState.message = R.string.camera_blocked
+                listCameras()
+                openCamera()
+            }
+            error == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED -> retryLater(Problem.DISABLED)
+            else -> retryLater(Problem.FAILED)
         }
     }
 
     private fun closeCamera() {
+        attempt++
+        camHandler.removeCallbacks(retry)
         try {
             session?.close()
         } catch (e: Exception) {
-            // уже закрыта
+            // closed already
         }
         session = null
         try {
             device?.close()
         } catch (e: Exception) {
-            // уже закрыта
+            // closed already
         }
         device = null
-        reader?.close()
+        // Pictures are copied on the encoder thread: closing the reader there cannot pull the memory away
+        reader?.let { old -> encHandler.post { old.close() } }
         reader = null
     }
 
@@ -378,6 +445,7 @@ class StreamService : Service() {
         val wide = sizes.filter { it.width * 9 == it.height * 16 && it.width <= 1920 }
         return wide.minByOrNull { abs(it.height - height) }
             ?: sizes.filter { it.width <= 1920 }.maxByOrNull { it.width * it.height }
+            ?: sizes.minByOrNull { it.width * it.height }
             ?: wanted
     }
 
@@ -387,22 +455,23 @@ class StreamService : Service() {
         val imageSurface = reader?.surface ?: return
         val preview = previewSurface?.takeIf { it.isValid }
         val targets = listOfNotNull(imageSurface, preview)
+        val number = ++sessionNumber
         try {
             camera.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
-                    if (device !== camera) return
+                    if (device !== camera || number != sessionNumber) return
                     session = s
                     applyRequest()
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
-                    if (device !== camera) return
+                    if (device !== camera || number != sessionNumber) return
                     if (preview != null) {
-                        // Без картинки на экране, но передача должна идти
+                        // No picture on the screen then, but the stream has to go on
                         previewSurface = null
                         createSession()
                     } else {
-                        cameraFailed(openId)
+                        cameraFailed(openId, 0)
                     }
                 }
             }, camHandler)
@@ -411,12 +480,12 @@ class StreamService : Service() {
                 previewSurface = null
                 createSession()
             } else {
-                cameraFailed(openId)
+                cameraFailed(openId, 0)
             }
         }
     }
 
-    /** Собирает постоянный запрос кадров с текущими зумом, фонариком и фокусом. */
+    /** Asks the camera for pictures all the time, with the current zoom, light and focus. */
     private fun applyRequest(triggerFocus: Boolean = false) {
         val camera = device ?: return
         val s = session ?: return
@@ -427,7 +496,7 @@ class StreamService : Service() {
             b.addTarget(imageSurface)
             previewSurface?.takeIf { it.isValid }?.let { b.addTarget(it) }
 
-            // Ровные 30 к/с: иначе в полутьме камера сама снижает частоту
+            // Steady 30 fps: otherwise the camera slows down in a dim room
             val ranges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             val fps = ranges?.firstOrNull { it.lower == 30 && it.upper == 30 }
                 ?: ranges?.filter { it.upper <= 30 }?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
@@ -457,14 +526,14 @@ class StreamService : Service() {
             }
             s.setRepeatingRequest(b.build(), null, camHandler)
             if (triggerFocus && area != null) {
-                // Сначала сбрасываем прошлую наводку, затем запускаем новую
+                // Drop the previous focusing first, then start the new one
                 b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
                 s.capture(b.build(), null, camHandler)
                 b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
                 s.capture(b.build(), null, camHandler)
             }
         } catch (e: Exception) {
-            // Сессия закрылась между проверкой и запросом — её пересоздаст следующий шаг
+            // The session closed between the check and the request; the next step makes a new one
         }
     }
 
@@ -477,9 +546,9 @@ class StreamService : Service() {
         pushState()
     }
 
-    // --- управление с экрана ------------------------------------------------
+    // --- control from the screen --------------------------------------------
 
-    /** Отдаёт или забирает поверхность предпросмотра; сессия камеры пересоздаётся. */
+    /** Gives or takes away the place for the picture on the screen; the camera session is made again. */
     fun setPreviewSurface(surface: Surface?) {
         camHandler.post {
             if (previewSurface == null && surface == null) return@post
@@ -488,7 +557,7 @@ class StreamService : Service() {
                 try {
                     session?.close()
                 } catch (e: Exception) {
-                    // уже закрыта
+                    // closed already
                 }
                 session = null
                 createSession()
@@ -496,7 +565,7 @@ class StreamService : Service() {
         }
     }
 
-    /** Шаг зума: direction > 0 приближает, < 0 отдаляет. */
+    /** One step of zoom: closer for direction > 0, farther for < 0. */
     fun zoomStep(direction: Int) {
         camHandler.post {
             var next = if (direction > 0) zoom * ZOOM_STEP else zoom / ZOOM_STEP
@@ -524,20 +593,20 @@ class StreamService : Service() {
         applyRequest()
     }
 
-    /** На сколько градусов по часовой повернуть кадр матрицы, чтобы он стоял ровно. */
+    /** How far to turn the picture of the sensor clockwise, in degrees, so that it stands upright. */
     private fun currentTurn(): Int =
         if (frontFacing) (sensorOrientation - deviceDegrees + 360) % 360
         else (sensorOrientation + deviceDegrees) % 360
 
     /**
-     * Наводит фокус на точку ровной картинки (доли ширины и высоты, 0..1).
-     * fromScreen: точка взята с экрана телефона, где интерфейс всегда портретный.
+     * Focuses on a point of the upright picture (parts of its width and height, 0..1).
+     * fromScreen: the point comes from the screen of the phone, which is always held upright.
      */
     fun focusAt(x: Float, y: Float, fromScreen: Boolean) {
         camHandler.post {
             val c = chars ?: return@post
             val active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
-            // Переводим точку ровной картинки в координаты матрицы
+            // From the upright picture to the coordinates of the sensor
             val (sx, sy) = when (if (fromScreen) sensorOrientation else currentTurn()) {
                 90 -> y to 1f - x
                 180 -> 1f - x to 1f - y
@@ -562,14 +631,16 @@ class StreamService : Service() {
         pushState()
     }
 
-    // --- управление с компьютера -------------------------------------------
+    // --- control from the computer ------------------------------------------
 
-    /** Отправляет на ПК список камер и текущие настройки, чтобы там были те же кнопки. */
+    /** Sends the cameras and the current settings to the computer, so that it shows the same buttons. */
     private fun pushState() {
         encHandler.post {
             val out = output ?: return@post
             val cameras = JSONArray()
-            for (c in StreamState.cameras) cameras.put(JSONObject().put("id", c.id).put("label", c.label))
+            for (c in StreamState.cameras) cameras.put(
+                JSONObject().put("id", c.id).put("label", c.oldLabel).put("kind", c.kind.key).put("n", c.number)
+            )
             val body = JSONObject()
                 .put("cameras", cameras)
                 .put("camera", StreamState.activeCamera)
@@ -582,7 +653,7 @@ class StreamService : Service() {
                 .put("quality", prefs.quality)
                 .toString().toByteArray(Charsets.UTF_8)
             val n = body.size
-            // Тот же заголовок, что у кадра; байт 0xFF вместо поворота означает «состояние»
+            // The same header as for a picture; 0xFF in place of the rotation means "state"
             val head = byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte(), 0xFF.toByte())
             try {
                 out.write(head)
@@ -594,7 +665,7 @@ class StreamService : Service() {
         }
     }
 
-    /** Читает команды ПК: по одной JSON-строке на команду. */
+    /** Reads the commands of the computer: one line of JSON for each. */
     private fun readCommands(s: Socket) {
         try {
             val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
@@ -603,11 +674,11 @@ class StreamService : Service() {
                 try {
                     handleCommand(JSONObject(line))
                 } catch (e: Exception) {
-                    // непонятную команду пропускаем
+                    // an unknown command is skipped
                 }
             }
         } catch (e: IOException) {
-            // соединение закрыто
+            // the connection is closed
         }
         if (socket === s) closeConnection()
     }
@@ -635,15 +706,16 @@ class StreamService : Service() {
         }
     }
 
-    /** Разрывает соединение, чтобы заново найти компьютер (например, сменился адрес). */
+    /** Drops the connection to look for the computer again, for example at a new address. */
     fun reconnect() {
         closeConnection()
     }
 
-    // --- кодирование и отправка --------------------------------------------
+    // --- encoding and sending -----------------------------------------------
 
     private fun onFrame(image: Image) {
         gotFrame = true
+        setProblem(Problem.NONE)
         val out = output ?: return
         val w = image.width
         val h = image.height
@@ -681,7 +753,7 @@ class StreamService : Service() {
         }
     }
 
-    /** YUV_420_888 -> NV21 с учётом отступов строк и шага пикселей на разных телефонах. */
+    /** YUV_420_888 to NV21; row padding and pixel step differ between phones. */
     private fun toNv21(image: Image, w: Int, h: Int) {
         val need = w * h * 3 / 2
         if (nv21.size != need) nv21 = ByteArray(need)
@@ -730,7 +802,7 @@ class StreamService : Service() {
         }
     }
 
-    // --- сеть ---------------------------------------------------------------
+    // --- network ------------------------------------------------------------
 
     private fun networkLoop() {
         while (running) {
@@ -740,7 +812,7 @@ class StreamService : Service() {
                 if (target != null && running) connect(target)
                 else sleep(700)
             } else {
-                // Запись зависла (пропал Wi-Fi): рвём соединение, чтобы начать поиск заново
+                // Writing hangs (Wi-Fi is gone): drop the connection and look for the computer again
                 val started = writeStarted
                 if (started != 0L && SystemClock.elapsedRealtime() - started > 4000) closeConnection()
                 sleep(500)
@@ -768,7 +840,7 @@ class StreamService : Service() {
                     try {
                         udp.send(DatagramPacket(ask, ask.size, address, UDP_PORT))
                     } catch (e: IOException) {
-                        // у этого интерфейса нет выхода в сеть
+                        // this interface does not lead to a network
                     }
                 }
                 val buf = ByteArray(256)
@@ -792,7 +864,7 @@ class StreamService : Service() {
                 for (ia in ni.interfaceAddresses) ia.broadcast?.let { result.add(it) }
             }
         } catch (e: Exception) {
-            // список интерфейсов недоступен — останется общий адрес
+            // no list of interfaces: the common address is left
         }
         result.add(InetAddress.getByName("255.255.255.255"))
         return result
@@ -832,7 +904,7 @@ class StreamService : Service() {
             try {
                 socket?.close()
             } catch (e: IOException) {
-                // уже закрыт
+                // closed already
             }
             socket = null
         }
@@ -848,7 +920,11 @@ class StreamService : Service() {
     }
 
     private fun deviceName(): String {
-        val custom = Settings.Global.getString(contentResolver, "device_name")
+        val custom = try {
+            Settings.Global.getString(contentResolver, "device_name")
+        } catch (e: Exception) {
+            null
+        }
         return if (!custom.isNullOrBlank()) custom else "${Build.MANUFACTURER} ${Build.MODEL}"
     }
 
@@ -856,7 +932,7 @@ class StreamService : Service() {
         try {
             Thread.sleep(ms)
         } catch (e: InterruptedException) {
-            // выходим по флагу running
+            // the running flag ends the loop
         }
     }
 

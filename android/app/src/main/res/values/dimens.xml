@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Narrow phones have no room for the pictures in the Focus and Light buttons -->
+    <dimen name="tool_icon">0dp</dimen>
+    <dimen name="tool_gap">0dp</dimen>
+</resources>

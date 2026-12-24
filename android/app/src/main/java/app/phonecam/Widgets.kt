@@ -5,10 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 private const val TEXT = 0xFFEDEDED.toInt()
@@ -20,7 +22,7 @@ private const val LIVE = 0xFFE5484D.toInt()
 fun View.dp(value: Float): Float = value * resources.displayMetrics.density
 fun View.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-/** Сигнальная лампа: красная точка в эфире, пустое кольцо в ожидании. */
+/** The lamp: a red dot while live, an empty ring while waiting. */
 class TallyView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     var live = false
@@ -47,7 +49,7 @@ class TallyView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
     }
 }
 
-/** Уголки видоискателя поверх картинки. */
+/** Corners of a viewfinder over the picture. */
 class MarksView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -84,7 +86,7 @@ class MarksView @JvmOverloads constructor(context: Context, attrs: AttributeSet?
         invalidate()
     }
 
-    /** Показывает рамку наводки в точке касания на короткое время. */
+    /** Shows the focus frame where the screen was tapped, for a short time. */
     fun showFocus(x: Float, y: Float) {
         focusX = x
         focusY = y
@@ -99,7 +101,7 @@ private operator fun FloatArray.component2() = this[1]
 private operator fun FloatArray.component3() = this[2]
 private operator fun FloatArray.component4() = this[3]
 
-/** Переключатель «вкл/выкл». */
+/** An on/off switch. */
 class ToggleView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     var onChange: ((Boolean) -> Unit)? = null
@@ -133,7 +135,7 @@ class ToggleView @JvmOverloads constructor(context: Context, attrs: AttributeSet
     }
 }
 
-/** Заполняет контейнер кнопками-вариантами; выбран всегда ровно один. */
+/** Fills the container with a button for each option; exactly one is always chosen. */
 fun <T> buildSegmented(
     container: LinearLayout,
     options: List<Pair<String, T>>,
@@ -146,8 +148,9 @@ fun <T> buildSegmented(
         val item = TextView(container.context).apply {
             text = label
             gravity = Gravity.CENTER
-            textSize = 13f
             maxLines = 1
+            // A long word on a narrow phone or with large system fonts gets smaller, not cut
+            setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP)
             typeface = Typeface.DEFAULT
             setBackgroundResource(R.drawable.seg_item)
             setTextColor(container.context.getColorStateList(R.color.seg_text))
@@ -164,7 +167,7 @@ fun <T> buildSegmented(
     }
 }
 
-/** Рамка с пропорциями картинки (9:16 в портретном интерфейсе), вписанная в доступное место. */
+/** A frame with the shape of the picture (9:16, the phone is held upright) that fits into the free space. */
 class AspectFrame @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     FrameLayout(context, attrs) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -180,5 +183,26 @@ class AspectFrame @JvmOverloads constructor(context: Context, attrs: AttributeSe
             MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
         )
+    }
+}
+
+/**
+ * Holds the settings. On a small screen it takes less than it needs and scrolls,
+ * so that the picture above and the buttons below keep their place.
+ */
+class SettingsScroll @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
+    ScrollView(context, attrs) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val free = MeasureSpec.getSize(heightMeasureSpec) - dp(PICTURE + BUTTONS)
+        super.onMeasure(
+            widthMeasureSpec,
+            MeasureSpec.makeMeasureSpec(free.coerceAtLeast(dp(LEAST)), MeasureSpec.AT_MOST)
+        )
+    }
+
+    private companion object {
+        const val PICTURE = 240
+        const val BUTTONS = 76
+        const val LEAST = 150
     }
 }

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_stopped">Остановлено</string>
+    <string name="status_no_access">Нет доступа к камере</string>
+    <string name="status_searching">Поиск компьютера</string>
+    <string name="status_connecting">Подключение · %1$s</string>
+    <string name="status_connected">Подключено · %1$s</string>
+    <string name="status_live">В эфире · %1$s</string>
+    <string name="readout">%1$d×%2$d  %3$d к/с</string>
+    <string name="zoom_value">%1$.1f×</string>
+
+    <string name="hint_stopped">Камера выключена</string>
+    <string name="hint_no_access">Разрешите доступ к камере</string>
+    <string name="hint_searching">Откройте PhoneCam на компьютере. Телефон и компьютер должны быть в одной сети</string>
+    <string name="hint_busy">Камеру использует другое приложение. PhoneCam продолжит, когда она освободится</string>
+    <string name="hint_disabled">Телефон отключил камеру. Проверьте его настройки конфиденциальности</string>
+    <string name="hint_missing">На этом телефоне не нашлось камеры</string>
+    <string name="hint_failed">Камера не отвечает. Пробуем снова</string>
+    <string name="camera_blocked">Телефон не даёт приложениям открыть эту камеру</string>
+
+    <string name="zoom_out">Отдалить</string>
+    <string name="zoom_in">Приблизить</string>
+    <string name="focus">Фокус</string>
+    <string name="torch">Фонарик</string>
+    <string name="camera">Камера</string>
+    <string name="camera_main">Основная</string>
+    <string name="camera_wide">Широкая</string>
+    <string name="camera_tele">Теле</string>
+    <string name="camera_back">Задняя</string>
+    <string name="camera_front">Фронт</string>
+    <string name="resolution">Разрешение</string>
+    <string name="quality">Качество</string>
+    <string name="quality_low">Эконом</string>
+    <string name="quality_normal">Обычное</string>
+    <string name="quality_high">Высокое</string>
+    <string name="auto_dim">Гасить экран через 15 с</string>
+    <string name="computer">Компьютер</string>
+    <string name="computer_auto">Автопоиск</string>
+    <string name="language">Язык</string>
+    <string name="dim">Погасить экран</string>
+    <string name="start">Начать</string>
+    <string name="stop">Остановить</string>
+    <string name="dim_hint">Коснитесь дважды, чтобы включить экран</string>
+
+    <string name="address_title">Адрес компьютера</string>
+    <string name="address_text">Оставьте пустым, чтобы телефон искал компьютер сам. Адрес показан в PhoneCam на компьютере</string>
+    <string name="save">Сохранить</string>
+    <string name="cancel">Отмена</string>
+
+    <string name="channel">Камера включена</string>
+    <string name="notification">Телефон работает как веб-камера</string>
+</resources>

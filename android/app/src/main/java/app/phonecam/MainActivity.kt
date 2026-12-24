@@ -3,6 +3,7 @@ package app.phonecam
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -30,7 +31,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -40,11 +40,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var readout: TextView
     private lateinit var preview: SurfaceView
     private lateinit var marks: MarksView
-    private lateinit var emptyHint: TextView
+    private lateinit var hint: TextView
     private lateinit var cameraSeg: LinearLayout
     private lateinit var zoomValue: TextView
     private lateinit var zoomOut: View
     private lateinit var zoomIn: View
+    private lateinit var focusButton: View
     private lateinit var torchButton: View
     private lateinit var computerValue: TextView
     private lateinit var stopButton: TextView
@@ -59,6 +60,8 @@ class MainActivity : ComponentActivity() {
     private var shownResolution = 0
     private var shownQuality = 0
     private var askedOnce = false
+    private var waitingForAccess = false
+    private var searchingSince = 0L
     private var surface: Surface? = null
     private var surfaceGiven = false
 
@@ -67,10 +70,13 @@ class MainActivity : ComponentActivity() {
         if (prefs.autoDim && !dimmed && StreamState.status == Status.LIVE) setDim(true)
     }
     private val hideDimHint = Runnable { dimHint.animate().alpha(0f).setDuration(300).start() }
+    private val showSearchHint = Runnable { render() }
 
     private val permissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { startIfAllowed() }
+
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Lang.wrap(base))
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,11 +89,12 @@ class MainActivity : ComponentActivity() {
         readout = findViewById(R.id.readout)
         preview = findViewById(R.id.preview)
         marks = findViewById(R.id.marks)
-        emptyHint = findViewById(R.id.emptyHint)
+        hint = findViewById(R.id.hint)
         cameraSeg = findViewById(R.id.cameraSeg)
         zoomValue = findViewById(R.id.zoomValue)
         zoomOut = findViewById(R.id.zoomOut)
         zoomIn = findViewById(R.id.zoomIn)
+        focusButton = findViewById(R.id.focusButton)
         torchButton = findViewById(R.id.torchButton)
         computerValue = findViewById(R.id.computerValue)
         stopButton = findViewById(R.id.stopButton)
@@ -96,7 +103,7 @@ class MainActivity : ComponentActivity() {
 
         findViewById<View>(R.id.previewBox).clipToOutline = true
 
-        // Картинка на экране всегда 1280×720: это не влияет на разрешение передачи
+        // The picture on the screen is always 1280x720; this does not change the resolution of the stream
         preview.holder.setFixedSize(1280, 720)
         preview.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -111,7 +118,7 @@ class MainActivity : ComponentActivity() {
                 StreamService.instance?.setPreviewSurface(null)
             }
         })
-        // Касание по картинке наводит фокус в эту точку
+        // A tap on the picture focuses on that point
         marks.setOnTouchListener { view, event ->
             if (event.actionMasked == MotionEvent.ACTION_UP && StreamState.status != Status.STOPPED) {
                 marks.showFocus(event.x, event.y)
@@ -122,7 +129,8 @@ class MainActivity : ComponentActivity() {
 
         zoomOut.setOnClickListener { StreamService.instance?.zoomStep(-1) }
         zoomIn.setOnClickListener { StreamService.instance?.zoomStep(1) }
-        findViewById<View>(R.id.focusButton).setOnClickListener {
+        focusButton.setOnClickListener {
+            if (StreamState.status == Status.STOPPED) return@setOnClickListener
             marks.showFocus(marks.width / 2f, marks.height / 2f)
             StreamService.instance?.focusAt(0.5f, 0.5f, true)
         }
@@ -136,6 +144,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        buildSegmented(findViewById(R.id.langSeg), listOf("English" to Lang.EN, "Русский" to Lang.RU), prefs.lang) {
+            prefs.lang = it
+            StreamService.instance?.languageChanged()
+            recreate()
+        }
         findViewById<View>(R.id.computerRow).setOnClickListener { askComputer() }
         findViewById<View>(R.id.dimButton).setOnClickListener { setDim(true) }
         stopButton.setOnClickListener {
@@ -148,12 +161,19 @@ class MainActivity : ComponentActivity() {
             lastTap = now
         }
 
-        startIfAllowed(request = true)
+        // The stream starts by itself, but not again when only the language was switched
+        if (savedInstanceState == null || !StreamState.autoStarted) {
+            StreamState.autoStarted = true
+            startIfAllowed(request = true)
+        }
     }
 
     override fun onStart() {
         super.onStart()
         StreamState.addListener(stateListener)
+        // Back from the settings of the phone with the permission: go on without another tap
+        if (waitingForAccess && hasCamera()) startIfAllowed()
+        waitingForAccess = false
         render()
         scheduleDim()
     }
@@ -161,6 +181,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         StreamState.removeListener(stateListener)
         handler.removeCallbacks(autoDim)
+        handler.removeCallbacks(showSearchHint)
+        searchingSince = 0L
         super.onStop()
     }
 
@@ -169,7 +191,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
-    // --- запуск и разрешения -----------------------------------------------
+    // --- start and permissions ----------------------------------------------
 
     private fun hasCamera() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -177,7 +199,7 @@ class MainActivity : ComponentActivity() {
     private fun startIfAllowed(request: Boolean = false) {
         if (hasCamera()) {
             StreamService.start(this)
-        } else if (request && !askedOnce) {
+        } else if (request && (!askedOnce || shouldShowRequestPermissionRationale(Manifest.permission.CAMERA))) {
             askedOnce = true
             val wanted = ArrayList<String>().apply {
                 add(Manifest.permission.CAMERA)
@@ -185,7 +207,8 @@ class MainActivity : ComponentActivity() {
             }
             permissions.launch(wanted.toTypedArray())
         } else if (request) {
-            // Система больше не показывает запрос — открываем настройки приложения
+            // The system does not ask any more: open the settings of the app
+            waitingForAccess = true
             startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             )
@@ -193,7 +216,7 @@ class MainActivity : ComponentActivity() {
         render()
     }
 
-    /** Отдаёт сервису поверхность предпросмотра один раз, как только есть и она, и сервис. */
+    /** Gives the service the place for the picture once, as soon as both exist. */
     private fun giveSurface() {
         val s = surface ?: return
         val service = StreamService.instance ?: return
@@ -202,30 +225,32 @@ class MainActivity : ComponentActivity() {
         service.setPreviewSurface(s)
     }
 
-    // --- отображение состояния ---------------------------------------------
+    // --- showing the state --------------------------------------------------
 
     private fun render() {
         val state = StreamState.status
-        val live = state == Status.LIVE
+        val live = state == Status.LIVE && StreamState.problem == Problem.NONE
         val stopped = state == Status.STOPPED
         tally.live = live
         status.text = when (state) {
-            Status.STOPPED -> if (hasCamera()) "Остановлено" else "Нет доступа к камере"
-            Status.SEARCHING -> "Поиск компьютера"
-            Status.CONNECTING -> "Подключение · ${StreamState.pcName}"
-            Status.LIVE -> "В эфире · ${StreamState.pcName}"
+            Status.STOPPED -> getString(if (hasCamera()) R.string.status_stopped else R.string.status_no_access)
+            Status.SEARCHING -> getString(R.string.status_searching)
+            Status.CONNECTING -> getString(R.string.status_connecting, StreamState.pcName)
+            Status.LIVE -> getString(if (live) R.string.status_live else R.string.status_connected, StreamState.pcName)
         }
         readout.text = if (live && StreamState.fps > 0)
-            "${StreamState.width}×${StreamState.height}  ${StreamState.fps} к/с" else ""
-        stopButton.text = if (stopped) "Начать" else "Остановить"
-        emptyHint.visibility = if (stopped) View.VISIBLE else View.GONE
-        emptyHint.text = if (hasCamera()) "Передача остановлена" else "Разрешите доступ к камере"
-        computerValue.text = prefs.host.ifBlank { "Автопоиск" }
+            getString(R.string.readout, StreamState.width, StreamState.height, StreamState.fps) else ""
+        stopButton.setText(if (stopped) R.string.start else R.string.stop)
+        val hintText = hintText(state)
+        hint.visibility = if (hintText != 0) View.VISIBLE else View.GONE
+        if (hintText != 0) hint.setText(hintText)
+        computerValue.text = prefs.host.ifBlank { getString(R.string.computer_auto) }
 
         val zoom = StreamState.zoom
-        zoomValue.text = String.format(Locale.ROOT, "%.1f×", zoom).replace('.', ',')
+        zoomValue.text = getString(R.string.zoom_value, zoom)
         zoomOut.alpha = if (!stopped && zoom > StreamState.zoomMin + 0.01f) 1f else 0.35f
         zoomIn.alpha = if (!stopped && zoom < StreamState.zoomMax - 0.01f) 1f else 0.35f
+        focusButton.alpha = if (!stopped) 1f else 0.35f
         torchButton.isSelected = StreamState.torch
         torchButton.alpha = if (!stopped && StreamState.hasFlash) 1f else 0.35f
 
@@ -242,13 +267,13 @@ class MainActivity : ComponentActivity() {
         if (cameras != shownCameras || active != shownActive) {
             shownCameras = cameras
             shownActive = active
-            buildSegmented(cameraSeg, cameras.map { it.label to it.id }, active) {
+            buildSegmented(cameraSeg, cameras.map { it.label(this) to it.id }, active) {
                 prefs.cameraId = it
                 StreamService.instance?.reopen()
             }
         }
 
-        // Разрешение и качество могли поменять с компьютера — показываем актуальные
+        // The computer may have changed the resolution or the quality: show what is set now
         if (prefs.resolution != shownResolution) {
             shownResolution = prefs.resolution
             buildSegmented(
@@ -264,7 +289,11 @@ class MainActivity : ComponentActivity() {
             shownQuality = prefs.quality
             buildSegmented(
                 findViewById(R.id.qualitySeg),
-                listOf("Эконом" to 60, "Обычное" to 80, "Высокое" to 92), shownQuality
+                listOf(
+                    getString(R.string.quality_low) to 60,
+                    getString(R.string.quality_normal) to 80,
+                    getString(R.string.quality_high) to 92
+                ), shownQuality
             ) {
                 shownQuality = it
                 prefs.quality = it
@@ -279,7 +308,29 @@ class MainActivity : ComponentActivity() {
         if (stopped && dimmed) setDim(false)
     }
 
-    // --- гашение экрана -----------------------------------------------------
+    /** What to write over the picture, 0 for nothing. */
+    private fun hintText(state: Status): Int {
+        if (state == Status.STOPPED || state == Status.LIVE) {
+            searchingSince = 0L
+            handler.removeCallbacks(showSearchHint)
+        } else if (searchingSince == 0L) {
+            // Usually the computer is found at once, so the advice waits a little
+            searchingSince = SystemClock.elapsedRealtime()
+            handler.postDelayed(showSearchHint, SEARCH_HINT_MS)
+        }
+        return when {
+            state == Status.STOPPED -> if (hasCamera()) R.string.hint_stopped else R.string.hint_no_access
+            StreamState.problem == Problem.BUSY -> R.string.hint_busy
+            StreamState.problem == Problem.DISABLED -> R.string.hint_disabled
+            StreamState.problem == Problem.MISSING -> R.string.hint_missing
+            StreamState.problem == Problem.FAILED -> R.string.hint_failed
+            searchingSince != 0L && SystemClock.elapsedRealtime() - searchingSince >= SEARCH_HINT_MS ->
+                R.string.hint_searching
+            else -> 0
+        }
+    }
+
+    // --- turning the screen off ---------------------------------------------
 
     private fun scheduleDim() {
         handler.removeCallbacks(autoDim)
@@ -293,7 +344,7 @@ class MainActivity : ComponentActivity() {
         handler.postDelayed(hideDimHint, 2000)
     }
 
-    /** Чёрный экран с минимальной яркостью: на OLED пиксели выключены, передача идёт. */
+    /** A black screen with the lowest brightness: OLED pixels are off, the stream goes on. */
     private fun setDim(on: Boolean) {
         dimmed = on
         dimOverlay.visibility = if (on) View.VISIBLE else View.GONE
@@ -311,7 +362,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // --- адрес компьютера ---------------------------------------------------
+    // --- address of the computer --------------------------------------------
 
     private fun askComputer() {
         val input = EditText(this).apply {
@@ -326,15 +377,19 @@ class MainActivity : ComponentActivity() {
             addView(input)
         }
         AlertDialog.Builder(this)
-            .setTitle("Адрес компьютера")
-            .setMessage("Оставьте пустым, чтобы телефон искал компьютер сам. Адрес показан в PhoneCam на ПК")
+            .setTitle(R.string.address_title)
+            .setMessage(R.string.address_text)
             .setView(box)
-            .setPositiveButton("Сохранить") { _, _ ->
+            .setPositiveButton(R.string.save) { _, _ ->
                 prefs.host = input.text.toString().trim()
                 StreamService.instance?.reconnect()
                 render()
             }
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private companion object {
+        const val SEARCH_HINT_MS = 5000L
     }
 }
