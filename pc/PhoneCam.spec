@@ -1,5 +1,8 @@
 # The recipe of PhoneCam.exe for PyInstaller: one folder, no console. build.cmd prepares everything and runs it.
 import re
+import shutil
+import sys
+from importlib.metadata import distribution
 from pathlib import Path
 
 from PyInstaller.utils.win32.versioninfo import (
@@ -39,3 +42,18 @@ analysis = Analysis(["phonecam.py"], pathex=[SPECPATH], excludes=unused_modules)
 exe = EXE(PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
           name=NAME, icon="icon.ico", version=version, console=False, upx=False)
 COLLECT(exe, used(analysis.binaries), used(analysis.datas), name=NAME, upx=False)
+
+# The licenses of everything inside go into a folder next to the program
+opencv = distribution("opencv-python-headless")
+numpy_files = [file for file in distribution("numpy").files if "licenses" in file.parts]
+texts = {
+    "THIRD-PARTY-NOTICES.txt": Path(SPECPATH).parent.joinpath("THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8"),
+    "Python.txt": Path(sys.base_prefix, "LICENSE.txt").read_text(encoding="utf-8"),
+    "NumPy.txt": "\n\n".join(file.read_text(encoding="utf-8") for file in numpy_files),
+    "OpenCV.txt": opencv.read_text("LICENSE-3RD-PARTY.txt"),
+    "opencv-python.txt": opencv.read_text("LICENSE.txt"),
+}
+folder = Path(DISTPATH, NAME, "licenses")
+shutil.copytree(Path(SPECPATH, "licenses"), folder)
+for name, text in texts.items():
+    (folder / name).write_text(text, encoding="utf-8")
