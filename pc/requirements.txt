@@ -1,5 +1,3 @@
-numpy
-opencv-python-headless
-pyvirtualcam
-PySide6-Essentials
-pyinstaller
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+PySide6-Essentials==6.12.1
