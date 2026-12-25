@@ -383,6 +383,8 @@ class StreamService : Service() {
 
     private fun retryLater(problem: Problem) {
         setProblem(problem)
+        // The computer drops a phone that is silent for 4 seconds
+        pushState()
         camHandler.removeCallbacks(retry)
         camHandler.postDelayed(retry, 2000)
     }
